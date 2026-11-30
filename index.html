@@ -280,6 +280,17 @@ table.ctab{table-layout:fixed;width:100%} table.ctab td{overflow-wrap:anywhere} 
 .atr.a0{background:#e6f7ee;color:#159a52} .atr.a1{background:#f3fbe6;color:#5b8a1f} .atr.a2{background:#fff8d6;color:#a07600} .atr.a3{background:#fff0e5;color:#c25a14} .atr.a4{background:#fde9ea;color:#b4232a}
 #secContas .acts select{font:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 @media (max-width:560px){.cgrid{grid-template-columns:1fr}.frow{grid-template-columns:1fr}}
+
+.vincman{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px 18px;margin-bottom:16px}
+.vincman input,.vincman select{font:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);min-width:150px}
+.vincman input[name="obs"]{flex:1;min-width:200px}
+h3.vh{margin:18px 0 10px;font-size:15px;font-weight:700} h3.vh .n{display:inline-block;margin-left:6px;padding:0 8px;border-radius:999px;background:var(--surface-2);font-size:12px}
+.vpar{display:grid;grid-template-columns:1fr 40px 1fr;gap:10px;align-items:start;margin-top:12px}
+.vpar>div:not(.vseta){background:var(--surface-2);border-radius:12px;padding:10px 12px}
+.vpar small{display:block;color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;font-weight:700}
+.vpar b{display:block;font-size:16px} .vpar span{color:var(--muted);font-size:13px} .vpar p{margin:6px 0 0;font-size:12.5px}
+.vseta{align-self:center;text-align:center;font-size:22px;color:var(--muted)}
+@media (max-width:700px){.vpar{grid-template-columns:1fr}.vseta{display:none}}
 /* formulário da garantia */
 dialog#dlgGar{border:none;border-radius:28px;background:var(--surface);color:var(--ink);padding:0;width:min(1000px,96vw);max-height:94vh;box-shadow:0 30px 80px rgba(15,23,42,.25)}
 dialog#dlgGar::backdrop{background:rgba(12,20,36,.55);backdrop-filter:blur(2px)}
@@ -606,6 +617,7 @@ function analyze(notes){
   }
   for (const n of notes){
     if (n._kind !== "garantiaCliente") continue;
+    if (typeof VINC !== "undefined" && VINC.some(v => v.status === "aprovado" && v.filial === n._fil && String(v.pagar) === String(n.nNF))) continue;
     const targets = n._tg.filter(x => x.t).map(x => x.t);
     const nums = new Set(targets.map(t => t.nNF));
     const bol = notes.find(b => b._kind === "boleto90" && b._fil === n._fil && (nums.has(b.nNF) || b._tg.some(x => nums.has(x.r.n))));
@@ -672,6 +684,17 @@ function analyze(notes){
       alerts.push({ id: "X:" + n.chave, cat: "semvinculo", tipo: "Retorno sem remessa encontrada", fil: n._fil, parc: n.emitNome, steps: [stepOf(n, "Retorno", 1)],
         action: n._refs.length ? `Cita a NF ${n._refs.map(r => r.n).join(", ")}, que não está entre as notas importadas nem nos títulos em aberto.` : "A nota não cita a remessa de origem: conferir.", amounts: [["A pagar", n.vNF]], sort: n.dh });
     }
+  }
+  for (const v of (typeof VINC !== "undefined" ? VINC : [])){
+    if (v.status !== "aprovado") continue;
+    const rt = titulo(v.filial, v.receber, "Receber"), pt = titulo(v.filial, v.pagar, "Pagar");
+    const vr = rt ? rt[4] : +v.valor_receber || 0, vp = pt ? pt[4] : +v.valor_pagar || 0;
+    alerts.push({ id: "V:" + v.id, cat: "baixar", tipo: "Ligação aprovada: boleto 90 dias × nota do cliente", fil: v.filial, parc: v.parceiro || "",
+      steps: [{ label: "Boleto 90 dias", num: v.receber }, { label: "Nota do cliente", num: v.pagar, key: true }],
+      action: `Compensar o receber ${v.receber} (boleto 90 dias) com o pagar ${v.pagar} (nota do cliente).`,
+      extra: `Ligação aprovada por ${v.criado_email || ""} em ${dt(String(v.criado_em || "").slice(0, 10))}${v.obs ? ": " + v.obs : ""}.`,
+      amounts: [["A receber", vr], ["A pagar", vp]], diff: Math.round((vr - vp) * 100) / 100, sort: String(v.criado_em || "").slice(0, 10),
+      mail: { pagar: v.pagar, valor: vp, parc: v.parceiro || "CLIENTE", receber: [v.receber], parcial: false } });
   }
   return alerts;
 }
@@ -749,6 +772,7 @@ async function carregar(){
     NOTES = new Map(notas.map(r => [r.chave, r.dados]));
     TIT = tits.map(t => [t.filial, t.parceiro, t.lado, String(t.titulo), Number(t.saldo), t.portador]);
     TITF = tits;
+    try { VINC = await fetchAll("vinculos", "*", "id"); } catch(e){ VINC = []; }
     try { RELAT = await fetchAll("relatorios", "filial,lado,posicao,qtd,total,enviado_email,enviado_em", "id"); } catch(e){ RELAT = []; }
     ACOES = {}; acoes.forEach(a => { ACOES[a.id] = { status: a.status, em: a.em }; });
     POS = (((aj.data || []).find(x => x.chave === "posicao_titulos")) || {}).valor || "";
@@ -878,7 +902,7 @@ function exportar(){
 }
 
 /* ---------- interface ---------- */
-const CATS = [["baixar","Para baixar"],["cliente","Decidir com o cliente"],["cobrar","Cobrar"],["aguardando","Aguardando"],["semvinculo","Sem vínculo"],["feitos","Feitos"],["notas","Notas importadas"],["filiais","Usuários das filiais"]];
+const CATS = [["baixar","Para baixar"],["cliente","Decidir com o cliente"],["cobrar","Cobrar"],["aguardando","Aguardando"],["semvinculo","Sem vínculo"],["feitos","Feitos"],["notas","Notas importadas"],["vinculos","Ligações para aprovar"],["filiais","Usuários das filiais"]];
 function mineHtml(){
   if (PERFIL.papel !== "financeiro"){
     const imps = IMPORTS.filter(x => x.filial === PERFIL.filial);
@@ -919,15 +943,16 @@ function renderNotas(){
   if (F) alerts = alerts.filter(a => a.fil === F);
   ALERTAS = new Map(alerts.map(a => [a.id, a]));
   const visNotes = F ? notes.filter(n => n._fil === F) : notes;
-  const cats = ROLE === "admin" ? CATS : CATS.filter(([k]) => k !== "filiais");
+  const cats = ROLE === "admin" ? CATS : CATS.filter(([k]) => k !== "filiais" && (k !== "vinculos" || ROLE === "consulta"));
   const counts = {}; cats.forEach(([k]) => counts[k] = 0);
   alerts.forEach(a => counts[a.feito ? "feitos" : a.cat]++);
-  counts.notas = visNotes.length; counts.filiais = PERFIS.filter(p => !p.admin).length;
+  counts.notas = visNotes.length; if (cats.some(([k]) => k === "vinculos")) counts.vinculos = sugestoesVinc(notes, alerts).length; counts.filiais = PERFIS.filter(p => !p.admin).length;
   if (!cats.some(([k]) => k === tab)) tab = "baixar";
   tabs.innerHTML = cats.map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-tab="${k}">${l}<span class="n">${counts[k]}</span></button>`).join("");
   const fils = [...new Set(visNotes.map(n => n._fil))].sort();
   const toolbar = `<div class="toolbar"><input type="search" id="q" placeholder="Buscar por NF, parceiro ou peça" value="${esc(filtro)}">${F ? "" : `<select id="fil"><option value="">Todas as filiais</option>${fils.map(f => `<option ${f === filFiltro ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>`}<button id="recarregar" type="button">Atualizar</button></div>`;
   const match = s => !filtro || norm(s).includes(norm(filtro));
+  if (tab === "vinculos"){ renderVinculos(view); return; }
   if (tab === "filiais"){
     const opts = sel => ["", "CBA", "CG", "JIP", "SNP"].map(f => `<option value="${f}" ${f === (sel || "") ? "selected" : ""}>${f || "Escolher…"}</option>`).join("");
     const lastImp = id => { const xs = IMPORTS.filter(x => x.user_id === id); return xs.length ? xs[xs.length - 1] : null; };
@@ -1677,9 +1702,12 @@ function boletos90(F, notesA, alertas){
     b.total = b.emissao && b.venc ? Math.max(1, diasEntre(b.emissao, b.venc)) : 90;
     b.passados = b.emissao ? diasEntre(b.emissao, hoje) : null;
     b.faltam = b.venc ? diasEntre(hoje, b.venc) : null;
+    // 0) ligação aprovada por Cuiabá
+    const lig = VINC.find(v => v.status === "aprovado" && v.filial === b.filial && String(v.receber) === b.numero);
+    if (lig) b.cliente = { tipo: "ligacao", nf: lig.pagar };
     // 1) garantia cadastrada com essa NF de 60/90 dias
     const g = GAR.find(x => x.filial === b.filial && digits(x.nf_60dias_numero) === b.numero);
-    if (g && g.nf_cliente && !/^S\/?N$/i.test(String(g.nf_cliente).trim())) b.cliente = { tipo: "garantia", nf: g.nf_cliente, id: g.id };
+    if (!b.cliente && g && g.nf_cliente && !/^S\/?N$/i.test(String(g.nf_cliente).trim())) b.cliente = { tipo: "garantia", nf: g.nf_cliente, id: g.id };
     // 2) nota de garantia do cliente já importada e ligada a este boleto
     if (!b.cliente){ const a = alertas.find(a => a.id.startsWith("G:") && a.mail && a.mail.receber.map(String).includes(b.numero)); if (a) b.cliente = { tipo: "nota", nf: a.mail.pagar }; }
     // 3) título a pagar de garantia do mesmo cliente, na mesma filial (provável nota do cliente)
@@ -1800,6 +1828,88 @@ async function importarRelatorios(files){
   } catch(e){ ctStatus("Erro ao gravar: " + (e.message || e) + ". Os relatórios que já foram gravados ficam valendo; importe de novo o que faltou.", "err"); await carregar(); return; }
   await carregar();
   ctStatus(`${lidos.length} relatório${lidos.length > 1 ? "s importados" : " importado"}.`, "ok");
+}
+
+/* ---------- ligações entre notas, sugeridas pelo site e aprovadas por Cuiabá ---------- */
+let VINC = [];
+const chaveV = (f, r, p) => f + "|" + r + "|" + p;
+const tokensItem = t => new Set((norm(t).match(/[A-Z0-9][A-Z0-9-]{4,}/g) || []).filter(x => /\d/.test(x) && /[A-Z]|-/.test(x)));
+function sugestoesVinc(notesA, alertas){
+  const ja = new Set(VINC.map(v => chaveV(v.filial, v.receber, v.pagar)));
+  const recOk = new Set(VINC.filter(v => v.status === "aprovado").map(v => v.filial + "|" + v.receber));
+  const pagOk = new Set(VINC.filter(v => v.status === "aprovado").map(v => v.filial + "|" + v.pagar));
+  const viaNota = new Set(alertas.filter(a => a.id.startsWith("G:") && a.mail).flatMap(a => a.mail.receber.map(r => a.fil + "|" + r + "|" + a.mail.pagar)));
+  const mesmoCli = (a, b) => (a.cod && b.cod && a.cod === b.cod) || (a.cnpj && b.cnpj && digits(a.cnpj) === digits(b.cnpj)) || (a.nome && b.nome && norm(a.nome) === norm(b.nome));
+  const R = [], P = [];
+  for (const t of TITF){
+    if (t.lado === "Receber" && t.portador === "90 dias") R.push({ filial: t.filial, nf: String(t.titulo), cod: t.cod_parceiro, cnpj: t.cnpj, nome: t.parceiro, valor: +t.saldo, data: t.emissao });
+    if (t.lado === "Pagar" && t.portador !== "E - Fábrica") P.push({ filial: t.filial, nf: String(t.titulo), cod: t.cod_parceiro, cnpj: t.cnpj, nome: t.parceiro, valor: +t.saldo, data: t.emissao });
+  }
+  for (const n of notesA){
+    if (n._kind === "boleto90" && !R.some(x => x.filial === n._fil && x.nf === String(n.nNF))) R.push({ filial: n._fil, nf: String(n.nNF), cnpj: n.destDoc, nome: n.destNome, valor: n.vNF, data: n.dh });
+    if (!isBeux(n.emitCNPJ) && /GARANTI|DEVOLU/.test(norm(n.natOp + " " + n.infCpl)) && n._kind !== "retorno" && !P.some(x => x.filial === n._fil && x.nf === String(n.nNF))) P.push({ filial: n._fil, nf: String(n.nNF), cnpj: n.emitCNPJ, nome: n.emitNome, valor: n.vNF, data: n.dh });
+  }
+  const out = [];
+  for (const r of R){
+    if (recOk.has(r.filial + "|" + r.nf)) continue;
+    for (const p of P){
+      if (p.filial !== r.filial || pagOk.has(p.filial + "|" + p.nf) || !mesmoCli(r, p)) continue;
+      const k = chaveV(r.filial, r.nf, p.nf); if (ja.has(k) || viaNota.has(k)) continue;
+      const nr = notesA.find(n => isBeux(n.emitCNPJ) && n._fil === r.filial && String(n.nNF) === r.nf);
+      const np = notesA.find(n => !isBeux(n.emitCNPJ) && n._fil === p.filial && String(n.nNF) === p.nf);
+      let item = null;
+      if (nr && np){ const a = tokensItem(nr.itens.map(i => i.c + " " + i.d).join(" ")), b = tokensItem(np.itens.map(i => i.d + " " + (i.a || "")).join(" ")); item = [...a].some(x => b.has(x)); }
+      const valorIgual = Math.abs(r.valor - p.valor) <= 0.05;
+      if (!valorIgual && !item) continue;
+      out.push({ filial: r.filial, receber: r.nf, pagar: p.nf, parceiro: r.nome || p.nome, vr: r.valor, vp: p.valor, dr: r.data, dp: p.data, valorIgual, item, nr, np, score: (valorIgual ? 2 : 0) + (item ? 2 : 0) + (item === null ? 0 : 0) });
+    }
+  }
+  return out.sort((a, b) => b.score - a.score || String(a.dr || "").localeCompare(String(b.dr || "")));
+}
+function renderVinculos(view){
+  const admin = ROLE === "admin";
+  const notesA = [...NOTES.values()].map(n => ({ ...n })); const alertas = analyze(notesA);
+  const sug = sugestoesVinc(notesA, alertas);
+  const aprov = VINC.filter(v => v.status === "aprovado").sort((a, b) => b.id - a.id);
+  const itensTxt = n => n ? n.itens.slice(0, 4).map(i => `${+i.q || 1} × ${esc(i.d)}`).join("<br>") : "<small>XML não importado</small>";
+  view.innerHTML = `<p class="extra" style="margin:0 0 12px">O site procura pares <b>boleto de 90 dias × nota de garantia do cliente</b> do mesmo cliente, com o mesmo valor ou o mesmo item, quando a nota do cliente não cita o boleto. Confira e aprove: só as ligações aprovadas viram alerta de baixa.</p>
+  ${admin ? `<form class="card vincman" id="vincForm"><b>Ligar manualmente</b>
+    <select name="filial" aria-label="Filial">${["CBA", "CG", "JIP", "SNP"].map(f => `<option value="${f}">${FIL_NOME[f]}</option>`).join("")}</select>
+    <input name="receber" placeholder="NF a receber (boleto 90 dias)" required><input name="pagar" placeholder="NF a pagar (nota do cliente)" required><input name="obs" placeholder="Observação (opcional)">
+    <button class="primary" type="submit">Ligar</button></form>` : ""}
+  <h3 class="vh">Sugestões para aprovar <span class="n">${sug.length}</span></h3>
+  ${sug.length ? `<div class="list">${sug.slice(0, 60).map((s, i) => `<article class="alert ${s.valorIgual && s.item !== false ? "baixar" : "cliente"}">
+    <div class="ahead"><div><h3>${esc(s.parceiro || "")}</h3><div class="meta">${esc(s.filial)} · ${s.valorIgual ? "✓ mesmo valor" : `valor diferente (R$ ${fmt(Math.abs(s.vr - s.vp))})`} · ${s.item === true ? "✓ mesmo item" : s.item === false ? "item diferente" : "item não conferido (falta XML)"}</div></div>
+    ${admin ? `<div class="ctls"><button class="primary" data-vap="${i}">✓ Aprovar ligação</button><button data-vrej="${i}">✗ Não é</button></div>` : ""}</div>
+    <div class="vpar"><div><small>Boleto 90 dias (a receber)</small><b>NF ${esc(s.receber)}</b><span>R$ ${fmt(s.vr)}${s.dr ? " · " + dt(s.dr) : ""}</span><p>${itensTxt(s.nr)}</p></div><div class="vseta">⇄</div>
+    <div><small>Nota do cliente (a pagar)</small><b>NF ${esc(s.pagar)}</b><span>R$ ${fmt(s.vp)}${s.dp ? " · " + dt(s.dp) : ""}</span><p>${itensTxt(s.np)}</p></div></div>
+  </article>`).join("")}</div>` : `<div class="empty">Nenhuma sugestão nova. Importe os XMLs de entrada e os relatórios de contas para o site encontrar mais pares.</div>`}
+  <h3 class="vh">Ligações aprovadas <span class="n">${aprov.length}</span></h3>
+  ${aprov.length ? `<div class="tablewrap"><table><thead><tr><th>Filial</th><th>Boleto (receber)</th><th>Nota do cliente (pagar)</th><th>Cliente</th><th>Aprovada por</th><th></th></tr></thead><tbody>${aprov.map(v => `<tr><td>${esc(v.filial)}</td><td>NF ${esc(v.receber)}</td><td>NF ${esc(v.pagar)}</td><td>${esc(v.parceiro || "")}</td><td>${esc(v.criado_email || "")}<br><small>${esc(dthr(v.criado_em))}${v.obs ? " · " + esc(v.obs) : ""}</small></td><td>${admin ? `<button data-vdel="${v.id}">Desfazer</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Nenhuma ligação aprovada ainda.</div>`}`;
+  const salvar = async (s, status, obs) => {
+    const { error } = await sb.from("vinculos").insert({ filial: s.filial, receber: s.receber, pagar: s.pagar, parceiro: s.parceiro || null, valor_receber: s.vr ?? null, valor_pagar: s.vp ?? null, status, obs: obs || null, criado_por: USER.id, criado_email: PERFIL.email });
+    if (error){ alert("Não foi possível salvar: " + error.message); return; }
+    try { VINC = await fetchAll("vinculos", "*", "id"); } catch(e){}
+    aviso(status === "aprovado" ? `Ligação aprovada: boleto ${s.receber} × nota do cliente ${s.pagar}. O alerta de baixa já aparece em Para baixar.` : "Sugestão descartada.");
+    render();
+  };
+  view.querySelectorAll("[data-vap]").forEach(b => b.onclick = () => salvar(sug[+b.dataset.vap], "aprovado"));
+  view.querySelectorAll("[data-vrej]").forEach(b => b.onclick = () => salvar(sug[+b.dataset.vrej], "rejeitado"));
+  view.querySelectorAll("[data-vdel]").forEach(b => b.onclick = async () => {
+    if (!confirm("Desfazer esta ligação? O par pode voltar a aparecer nas sugestões.")) return;
+    const { error } = await sb.from("vinculos").delete().eq("id", +b.dataset.vdel);
+    if (error){ alert("Não foi possível desfazer: " + error.message); return; }
+    VINC = VINC.filter(v => v.id !== +b.dataset.vdel); render();
+  });
+  const f = $("vincForm");
+  if (f) f.onsubmit = e => {
+    e.preventDefault();
+    const fil = f.elements.filial.value, r = f.elements.receber.value.trim().replace(/\D/g, ""), p = f.elements.pagar.value.trim().replace(/\D/g, "");
+    if (!r || !p){ alert("Informe as duas notas."); return; }
+    const tr = titulo(fil, r, "Receber"), tp = titulo(fil, p, "Pagar");
+    if (!confirm(`Ligar a NF ${r} (a receber${tr ? ", R$ " + fmt(tr[4]) : ""}) com a NF ${p} (a pagar${tp ? ", R$ " + fmt(tp[4]) : ""}) na filial ${FIL_NOME[fil]}?`)) return;
+    salvar({ filial: fil, receber: r, pagar: p, parceiro: (tr || tp || [])[1] || null, vr: tr ? tr[4] : null, vp: tp ? tp[4] : null }, "aprovado", f.elements.obs.value.trim());
+  };
 }
 
 $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b){ tab = b.dataset.tab; render(); } });
