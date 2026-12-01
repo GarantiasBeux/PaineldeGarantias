@@ -291,6 +291,20 @@ h3.vh{margin:18px 0 10px;font-size:15px;font-weight:700} h3.vh .n{display:inline
 .vpar b{display:block;font-size:16px} .vpar span{color:var(--muted);font-size:13px} .vpar p{margin:6px 0 0;font-size:12.5px}
 .vseta{align-self:center;text-align:center;font-size:22px;color:var(--muted)}
 @media (max-width:700px){.vpar{grid-template-columns:1fr}.vseta{display:none}}
+
+.ligcel{font-size:12.5px} .ligcel .mini{margin:2px 4px 2px 0}
+.envio{display:inline-flex;align-items:center;gap:4px;margin:2px 0;font-size:12px;color:var(--muted)}
+.mini.on-ok{background:var(--ok-bg);color:var(--ok);border-color:var(--ok)} .mini.on-bad{background:var(--bad-bg);color:var(--bad);border-color:var(--bad)}
+.bol-a{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+dialog#dlgLigar{border:none;border-radius:24px;background:var(--surface);color:var(--ink);padding:0;width:min(720px,96vw);max-height:94vh;box-shadow:0 30px 80px rgba(15,23,42,.25)}
+dialog#dlgLigar::backdrop{background:rgba(12,20,36,.55)}
+.ligbox{padding:26px 30px} .ligbox h2{margin:0;font-size:22px;font-weight:800} .ligbox h3{margin:18px 0 8px;font-size:13px;font-weight:700;color:var(--orange);text-transform:uppercase;letter-spacing:.1em}
+.ligops{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto}
+.ligop{display:flex;justify-content:space-between;gap:10px;text-align:left;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);padding:9px 12px}
+.ligop:hover{border-color:var(--indigo);background:#eef0ff} .ligop span{color:var(--muted);font-size:12.5px}
+.ligrow{display:flex;gap:8px;flex-wrap:wrap} .ligrow input{font:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.ligobs{width:100%;font:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:10px}
+.lido{background:var(--surface-2);border-radius:12px;padding:10px 12px;margin:8px 0;font-size:13.5px} .lido input{font:inherit;padding:4px 8px;border:1px solid var(--line);border-radius:8px}
 /* formulário da garantia */
 dialog#dlgGar{border:none;border-radius:28px;background:var(--surface);color:var(--ink);padding:0;width:min(1000px,96vw);max-height:94vh;box-shadow:0 30px 80px rgba(15,23,42,.25)}
 dialog#dlgGar::backdrop{background:rgba(12,20,36,.55);backdrop-filter:blur(2px)}
@@ -474,6 +488,19 @@ button.pchip:hover{filter:brightness(.97);border-color:currentColor}
     <div class="formfoot"><span class="msg" id="mailMsg" role="status"></span>
       <div class="acts"><button type="button" class="ghost" id="mailCancelar">Cancelar</button><button type="button" id="mailCopiar">Copiar texto</button><button type="submit" class="dark">✉ Abrir no e-mail</button></div></div>
   </form>
+</dialog>
+
+<dialog id="dlgLigar">
+  <div class="ligbox">
+    <h2 id="ligTitulo">Ligar nota</h2>
+    <p class="kicker" id="ligResumo"></p>
+    <p class="sub">Escolha <span id="ligOutro"></span> que corresponde a esta nota. A ligação vira um alerta de baixa e aparece nos dois lados.</p>
+    <h3>1. Notas do mesmo cliente</h3><div class="ligops" id="ligSug"></div>
+    <h3>2. Digitar o número da nota</h3><div class="ligrow"><input id="ligNum" inputmode="numeric" placeholder="Nº da nota"><button type="button" class="primary" id="ligNumOk">Ligar</button></div>
+    <h3>3. Anexar o XML ou o PDF da nota</h3><div class="ligrow"><input type="file" id="ligArq" accept=".xml,.pdf,application/pdf,text/xml"></div><div id="ligLido"></div>
+    <h3>Observação (opcional)</h3><input id="ligObs" class="ligobs" placeholder="Ex.: mesmo item e mesmo valor do boleto; cliente não citou a nota">
+    <div class="formfoot"><span class="msg" id="ligMsg" role="status"></span><button type="button" class="ghost" id="ligFechar">Fechar</button></div>
+  </div>
 </dialog>
 <script>
 // Títulos de garantia em aberto (filial, parceiro, lado, título, saldo, portador): carregados do banco, visíveis só para Cuiabá
@@ -773,6 +800,7 @@ async function carregar(){
     TIT = tits.map(t => [t.filial, t.parceiro, t.lado, String(t.titulo), Number(t.saldo), t.portador]);
     TITF = tits;
     try { VINC = await fetchAll("vinculos", "*", "id"); } catch(e){ VINC = []; }
+    try { const ev = await fetchAll("envio_cliente", "*", "titulo"); ENVIO = {}; ev.forEach(x => { ENVIO[x.filial + "|" + x.titulo] = x; }); } catch(e){ ENVIO = {}; }
     try { RELAT = await fetchAll("relatorios", "filial,lado,posicao,qtd,total,enviado_email,enviado_em", "id"); } catch(e){ RELAT = []; }
     ACOES = {}; acoes.forEach(a => { ACOES[a.id] = { status: a.status, em: a.em }; });
     POS = (((aj.data || []).find(x => x.chave === "posicao_titulos")) || {}).valor || "";
@@ -1705,6 +1733,7 @@ function boletos90(F, notesA, alertas){
     // 0) ligação aprovada por Cuiabá
     const lig = VINC.find(v => v.status === "aprovado" && v.filial === b.filial && String(v.receber) === b.numero);
     if (lig) b.cliente = { tipo: "ligacao", nf: lig.pagar };
+    b.envio = ENVIO[b.filial + "|" + b.numero] || null;
     // 1) garantia cadastrada com essa NF de 60/90 dias
     const g = GAR.find(x => x.filial === b.filial && digits(x.nf_60dias_numero) === b.numero);
     if (!b.cliente && g && g.nf_cliente && !/^S\/?N$/i.test(String(g.nf_cliente).trim())) b.cliente = { tipo: "garantia", nf: g.nf_cliente, id: g.id };
@@ -1716,6 +1745,7 @@ function boletos90(F, notesA, alertas){
       if (p) b.cliente = { tipo: "pagar", nf: p.titulo, valor: +p.saldo };
     }
     if (g && !b.cliente) b.garantia = g.id;
+    if (!b.cliente && b.envio && b.envio.enviou) b.cliente = { tipo: "marcado", por: b.envio.por_email, em: b.envio.em };
     b.cor = b.cliente ? "verde" : b.faltam === null ? "cinza" : b.faltam <= 0 ? "vermelho" : b.faltam <= 15 ? "laranja" : b.faltam <= 30 ? "amarelo" : "verde";
   }
   return out.sort((a, b) => (a.cliente ? 1 : 0) - (b.cliente ? 1 : 0) || (a.faltam ?? 999) - (b.faltam ?? 999));
@@ -1761,7 +1791,8 @@ function renderContas(){
       <div class="bol-h"><b>NF ${esc(b.numero)}</b> <span>${esc(b.filial)} · ${esc(b.parceiro || "")}</span><span class="bol-v">R$ ${fmt(b.saldo)}</span></div>
       <div class="prog"><i style="width:${Math.min(100, Math.max(0, (b.passados || 0) / b.total * 100)).toFixed(0)}%"></i></div>
       <div class="bol-f"><span>${b.emissao ? "Emitida " + dt(b.emissao) : ""}${b.venc ? " · vence " + dt(b.venc) : ""}</span><b>${b.faltam === null ? "" : b.faltam > 0 ? `dia ${Math.max(0, b.passados)} de ${b.total} · faltam ${b.faltam} dia${b.faltam > 1 ? "s" : ""}` : b.faltam === 0 ? "vence hoje" : `vencido há ${-b.faltam} dia${-b.faltam > 1 ? "s" : ""}`}</b></div>
-      <div class="bol-c">${b.cliente ? (b.cliente.tipo === "pagar" ? `✓ Provável NF do cliente em aberto no pagar: <b>${esc(b.cliente.nf)}</b> (R$ ${fmt(b.cliente.valor)}). Compensar com o boleto.` : `✓ NF de garantia do cliente recebida: <b>${esc(b.cliente.nf)}</b>${b.cliente.id ? ` (garantia #${String(b.cliente.id).padStart(3, "0")})` : ""}. Compensar com o boleto.`) : `⚠ Cliente ainda não enviou a nota de garantia${b.garantia ? ` (garantia #${String(b.garantia).padStart(3, "0")} sem NF do cliente)` : ""}.${b.faltam !== null && b.faltam <= 15 ? " Cobrar a nota ou o boleto." : ""}`}</div>
+      <div class="bol-c">${b.cliente ? (b.cliente.tipo === "marcado" ? `✓ Marcado: cliente enviou a nota de garantia (${esc(b.cliente.por || "")}, ${esc(dt(String(b.cliente.em || "").slice(0, 10)))}). Ligue a nota dele ao boleto.` : b.cliente.tipo === "ligacao" ? `✓ Ligado à nota do cliente <b>${esc(b.cliente.nf)}</b>. Compensar com o boleto.` : b.cliente.tipo === "pagar" ? `✓ Provável NF do cliente em aberto no pagar: <b>${esc(b.cliente.nf)}</b> (R$ ${fmt(b.cliente.valor)}). Compensar com o boleto.` : `✓ NF de garantia do cliente recebida: <b>${esc(b.cliente.nf)}</b>${b.cliente.id ? ` (garantia #${String(b.cliente.id).padStart(3, "0")})` : ""}. Compensar com o boleto.`) : `⚠ Cliente ainda não enviou a nota de garantia${b.garantia ? ` (garantia #${String(b.garantia).padStart(3, "0")} sem NF do cliente)` : ""}.${b.faltam !== null && b.faltam <= 15 ? " Cobrar a nota ou o boleto." : ""}${b.envio && !b.envio.enviou ? ` <b>Confirmado que não enviou</b> (${esc(b.envio.por_email || "")}, ${esc(dt(String(b.envio.em || "").slice(0, 10)))}).` : ""}`}</div>
+      <div class="bol-a">${botoesEnvio(b.filial, b.numero, b.envio)}${podeLigar() ? `<button type="button" class="mini" data-ligar="${esc(b.filial)}|Receber|${esc(b.numero)}">🔗 Ligar nota do cliente</button>` : ""}</div>
     </div>`).join("")}</div>` : `<div class="empty">Nenhum boleto de garantia de 90 dias em aberto.</div>`}
   </div>
   <div class="cgrid">
@@ -1785,9 +1816,9 @@ function renderContas(){
     <div class="toolbar"><input type="search" id="ctBusca" placeholder="Buscar parceiro, título, código ou CNPJ" value="${esc(ctBusca)}">
       <select id="ctLado"><option value="">Receber e pagar</option><option ${ctLado === "Receber" ? "selected" : ""}>Receber</option><option ${ctLado === "Pagar" ? "selected" : ""}>Pagar</option></select>
       <select id="ctFaixa"><option value="">Qualquer vencimento</option>${FAIXAS.map(([k, l]) => `<option value="${k}" ${k === ctFaixa ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div class="tablewrap"><table class="ctab"><colgroup><col style="width:7%"><col style="width:9%"><col style="width:10%"><col style="width:28%"><col style="width:13%"><col style="width:11%"><col style="width:10%"><col style="width:12%"></colgroup>
-      <thead><tr><th>Filial</th><th>Lado</th><th>Título</th><th>Parceiro</th><th>Tipo</th><th>Vencimento</th><th>Atraso</th><th style="text-align:right">Saldo (R$)</th></tr></thead><tbody>
-      ${lista.slice(0, 400).map(t => { const a = atrasoDe(t); return `<tr><td>${esc(t.filial)}</td><td><span class="tag ${t.lado === "Receber" ? "ok" : "problema"}">${esc(t.lado)}</span></td><td>${esc(t.titulo)}</td><td>${esc(t.parceiro || "")}${t.cod_parceiro ? `<br><small>Cód. ${esc(t.cod_parceiro)}</small>` : ""}</td><td>${esc(t.portador || "")}</td><td>${t.vencimento ? dt(t.vencimento) : "—"}</td><td><span class="atr ${a === null ? "" : a <= 0 ? "a0" : a <= 30 ? "a1" : a <= 90 ? "a2" : a <= 365 ? "a3" : "a4"}">${a === null ? "—" : a <= 0 ? "a vencer" : a + " dias"}</span></td><td class="num">${fmt(+t.saldo)}</td></tr>`; }).join("")}
+    <div class="tablewrap"><table class="ctab"><colgroup><col style="width:6%"><col style="width:8%"><col style="width:8%"><col style="width:21%"><col style="width:10%"><col style="width:9%"><col style="width:8%"><col style="width:10%"><col style="width:20%"></colgroup>
+      <thead><tr><th>Filial</th><th>Lado</th><th>Título</th><th>Parceiro</th><th>Tipo</th><th>Vencimento</th><th>Atraso</th><th style="text-align:right">Saldo (R$)</th><th>Nota ligada</th></tr></thead><tbody>
+      ${lista.slice(0, 400).map(t => { const a = atrasoDe(t); return `<tr><td>${esc(t.filial)}</td><td><span class="tag ${t.lado === "Receber" ? "ok" : "problema"}">${esc(t.lado)}</span></td><td>${esc(t.titulo)}</td><td>${esc(t.parceiro || "")}${t.cod_parceiro ? `<br><small>Cód. ${esc(t.cod_parceiro)}</small>` : ""}</td><td>${esc(t.portador || "")}</td><td>${t.vencimento ? dt(t.vencimento) : "—"}</td><td><span class="atr ${a === null ? "" : a <= 0 ? "a0" : a <= 30 ? "a1" : a <= 90 ? "a2" : a <= 365 ? "a3" : "a4"}">${a === null ? "—" : a <= 0 ? "a vencer" : a + " dias"}</span></td><td class="num">${fmt(+t.saldo)}</td><td class="ligcel">${celulaLigacao(t)}</td></tr>`; }).join("")}
       </tbody></table></div>${lista.length > 400 ? `<p class="explica">Mostrando 400 de ${lista.length}. Use a busca ou os filtros.</p>` : ""}</div>`}`;
   const s1 = $("ctFil"); if (s1) s1.onchange = e => { ctFil = e.target.value; renderContas(); };
   const s2 = $("ctBusca"); if (s2) s2.oninput = e => { ctBusca = e.target.value; const pos = e.target.selectionStart; renderContas(); const y = $("ctBusca"); y.focus(); y.setSelectionRange(pos, pos); };
@@ -1885,7 +1916,7 @@ function renderVinculos(view){
     <div><small>Nota do cliente (a pagar)</small><b>NF ${esc(s.pagar)}</b><span>R$ ${fmt(s.vp)}${s.dp ? " · " + dt(s.dp) : ""}</span><p>${itensTxt(s.np)}</p></div></div>
   </article>`).join("")}</div>` : `<div class="empty">Nenhuma sugestão nova. Importe os XMLs de entrada e os relatórios de contas para o site encontrar mais pares.</div>`}
   <h3 class="vh">Ligações aprovadas <span class="n">${aprov.length}</span></h3>
-  ${aprov.length ? `<div class="tablewrap"><table><thead><tr><th>Filial</th><th>Boleto (receber)</th><th>Nota do cliente (pagar)</th><th>Cliente</th><th>Aprovada por</th><th></th></tr></thead><tbody>${aprov.map(v => `<tr><td>${esc(v.filial)}</td><td>NF ${esc(v.receber)}</td><td>NF ${esc(v.pagar)}</td><td>${esc(v.parceiro || "")}</td><td>${esc(v.criado_email || "")}<br><small>${esc(dthr(v.criado_em))}${v.obs ? " · " + esc(v.obs) : ""}</small></td><td>${admin ? `<button data-vdel="${v.id}">Desfazer</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Nenhuma ligação aprovada ainda.</div>`}`;
+  ${aprov.length ? `<div class="tablewrap"><table><thead><tr><th>Filial</th><th>Boleto (receber)</th><th>Nota do cliente (pagar)</th><th>Cliente</th><th>Aprovada por</th><th></th></tr></thead><tbody>${aprov.map(v => `<tr><td>${esc(v.filial)}</td><td>NF ${esc(v.receber)}</td><td>NF ${esc(v.pagar)}</td><td>${esc(v.parceiro || "")}</td><td>${esc(v.criado_email || "")}<br><small>${esc(dthr(v.criado_em))}${v.obs ? " · " + esc(v.obs) : ""}</small></td><td>${v.arquivo_path ? `<button data-pdfv2="${v.id}">PDF</button> ` : ""}${admin ? `<button data-vdel="${v.id}">Desfazer</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Nenhuma ligação aprovada ainda.</div>`}`;
   const salvar = async (s, status, obs) => {
     const { error } = await sb.from("vinculos").insert({ filial: s.filial, receber: s.receber, pagar: s.pagar, parceiro: s.parceiro || null, valor_receber: s.vr ?? null, valor_pagar: s.vp ?? null, status, obs: obs || null, criado_por: USER.id, criado_email: PERFIL.email });
     if (error){ alert("Não foi possível salvar: " + error.message); return; }
@@ -1895,6 +1926,7 @@ function renderVinculos(view){
   };
   view.querySelectorAll("[data-vap]").forEach(b => b.onclick = () => salvar(sug[+b.dataset.vap], "aprovado"));
   view.querySelectorAll("[data-vrej]").forEach(b => b.onclick = () => salvar(sug[+b.dataset.vrej], "rejeitado"));
+  view.querySelectorAll("[data-pdfv2]").forEach(b => b.onclick = () => baixarArquivoVinc(b.dataset.pdfv2));
   view.querySelectorAll("[data-vdel]").forEach(b => b.onclick = async () => {
     if (!confirm("Desfazer esta ligação? O par pode voltar a aparecer nas sugestões.")) return;
     const { error } = await sb.from("vinculos").delete().eq("id", +b.dataset.vdel);
@@ -1911,6 +1943,124 @@ function renderVinculos(view){
     salvar({ filial: fil, receber: r, pagar: p, parceiro: (tr || tp || [])[1] || null, vr: tr ? tr[4] : null, vp: tp ? tp[4] : null }, "aprovado", f.elements.obs.value.trim());
   };
 }
+
+/* ---------- ligar notas pela página de contas e marcar se o cliente enviou ---------- */
+let ENVIO = {}, LIG = null;
+const podeLigar = () => ROLE === "admin";
+const podeEnvio = fil => ROLE === "admin" || (ROLE === "filial" && PERFIL.filial === fil && ["financeiro", "gerente"].includes(PERFIL.papel));
+const ligacoesDe = (fil, lado, nf) => VINC.filter(v => v.status === "aprovado" && v.filial === fil && String(lado === "Receber" ? v.receber : v.pagar) === String(nf));
+function celulaLigacao(t){
+  const ls = ligacoesDe(t.filial, t.lado, t.titulo), e = ENVIO[t.filial + "|" + t.titulo];
+  const ligTxt = ls.map(v => `<span class="vchip ok">🔗 NF ${esc(t.lado === "Receber" ? v.pagar : v.receber)}${v.arquivo_path ? ` <button type="button" class="mini" data-pdfv="${v.id}">PDF</button>` : ""}</span>`).join("");
+  const bt = podeLigar() ? `<button type="button" class="mini" data-ligar="${esc(t.filial)}|${esc(t.lado)}|${esc(t.titulo)}">🔗 Ligar</button>` : "";
+  const env = t.lado === "Receber" && t.portador === "90 dias" ? botoesEnvio(t.filial, String(t.titulo), e) : "";
+  return ligTxt + bt + env;
+}
+function botoesEnvio(fil, nf, e){
+  const pode = podeEnvio(fil);
+  const lab = e ? (e.enviou ? "✓ Cliente enviou" : "✗ Não enviou") : "Cliente enviou?";
+  return pode ? `<span class="envio"><span>${e ? lab : "Cliente enviou?"}</span><button type="button" class="mini ${e && e.enviou ? "on-ok" : ""}" data-envio="${esc(fil)}|${esc(nf)}|1">Sim</button><button type="button" class="mini ${e && !e.enviou ? "on-bad" : ""}" data-envio="${esc(fil)}|${esc(nf)}|0">Não</button></span>`
+    : (e ? `<span class="vchip ${e.enviou ? "ok" : "falta"}">${lab}</span>` : "");
+}
+async function marcarEnvio(fil, nf, enviou){
+  const atual = ENVIO[fil + "|" + nf];
+  if (atual && atual.enviou === enviou){
+    if (!confirm("Tirar esta marcação?")) return;
+    const { error } = await sb.from("envio_cliente").delete().eq("filial", fil).eq("titulo", nf);
+    if (error){ alert("Não foi possível salvar: " + error.message); return; }
+    delete ENVIO[fil + "|" + nf]; render(); return;
+  }
+  const row = { filial: fil, titulo: nf, enviou, por: USER.id, por_email: PERFIL.email, em: new Date().toISOString() };
+  const { error } = await sb.from("envio_cliente").upsert(row);
+  if (error){ alert("Não foi possível salvar: " + error.message); return; }
+  ENVIO[fil + "|" + nf] = row; render();
+  aviso(enviou ? `Boleto ${nf}: marcado que o cliente enviou a nota de garantia.` : `Boleto ${nf}: marcado que o cliente NÃO enviou a nota de garantia.`);
+}
+function abrirLigar(fil, lado, nf){
+  const t = TITF.find(x => x.filial === fil && x.lado === lado && String(x.titulo) === String(nf)) || { filial: fil, lado, titulo: nf };
+  LIG = { filial: fil, lado, titulo: String(nf), parceiro: t.parceiro, cod: t.cod_parceiro, cnpj: t.cnpj, valor: +t.saldo || 0, arquivo: null, xml: null };
+  const outro = lado === "Receber" ? "Pagar" : "Receber";
+  const mesmo = x => (LIG.cod && x.cod_parceiro === LIG.cod) || (LIG.cnpj && x.cnpj && digits(x.cnpj) === digits(LIG.cnpj)) || (LIG.parceiro && norm(x.parceiro) === norm(LIG.parceiro));
+  const doRel = TITF.filter(x => x.filial === fil && x.lado === outro && mesmo(x));
+  const notesA = [...NOTES.values()].map(n => ({ ...n })); analyze(notesA);
+  const doc = digits(LIG.cnpj);
+  const doXml = notesA.filter(n => n._fil === fil && (outro === "Pagar" ? !isBeux(n.emitCNPJ) && ((doc && digits(n.emitCNPJ) === doc) || norm(n.emitNome) === norm(LIG.parceiro)) : isBeux(n.emitCNPJ) && ((doc && digits(n.destDoc) === doc) || norm(n.destNome) === norm(LIG.parceiro))) && !doRel.some(x => String(x.titulo) === String(n.nNF)));
+  $("ligTitulo").textContent = `Ligar a NF ${nf} (${lado === "Receber" ? "a receber" : "a pagar"})`;
+  $("ligResumo").textContent = `${FIL_NOME[fil] || fil} · ${LIG.parceiro || ""}${LIG.valor ? " · R$ " + fmt(LIG.valor) : ""}`;
+  $("ligOutro").textContent = outro === "Pagar" ? "a nota do cliente (a pagar)" : "o título a receber (boleto, remessa)";
+  const op = (n, v, sub) => `<button type="button" class="ligop" data-nf="${esc(n)}" data-v="${v || ""}"><b>NF ${esc(n)}</b><span>${sub}</span></button>`;
+  $("ligSug").innerHTML = (doRel.map(x => op(x.titulo, x.saldo, `${esc(x.portador || "")} · R$ ${fmt(+x.saldo)}${x.emissao ? " · " + dt(x.emissao) : ""} · relatório`)).join("") +
+    doXml.map(n => op(n.nNF, n.vNF, `${esc(n.natOp)} · R$ ${fmt(n.vNF)} · ${dt(n.dh)} · XML`)).join("")) || `<p class="explica">Nenhuma nota do mesmo cliente nos relatórios nem nos XMLs importados. Use as opções abaixo.</p>`;
+  $("ligNum").value = ""; $("ligArq").value = ""; $("ligLido").innerHTML = ""; $("ligObs").value = ""; $("ligMsg").textContent = "";
+  $("dlgLigar").showModal();
+}
+async function lerArquivoLigar(file){
+  const box = $("ligLido"); box.innerHTML = "Lendo o arquivo…"; LIG.arquivo = null; LIG.xml = null;
+  try {
+    if (/\.xml$/i.test(file.name)){
+      const p = parseXml(await file.text());
+      if (!p || p.cancel) throw new Error("o XML não é de uma NF-e.");
+      LIG.xml = p;
+      box.innerHTML = `<div class="lido"><b>NF ${p.nNF}</b> de ${esc(dt(p.dh))} · ${esc(p.emitNome)} · <b>R$ ${fmt(p.vNF)}</b><br><small>${p.itens.slice(0, 4).map(i => `${+i.q || 1} × ${esc(i.d)}`).join(" · ")}</small></div><button type="button" class="primary" id="ligArqOk">Ligar a NF ${p.nNF} e guardar a nota</button>`;
+      $("ligArqOk").onclick = () => ligarCom(String(p.nNF), p.vNF, "xml");
+    } else if (/\.pdf$/i.test(file.name) || file.type === "application/pdf"){
+      if (!window.pdfjsLib) throw new Error("o leitor de PDF não carregou. Recarregue a página.");
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      const L = await linhasPDF(await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise);
+      const txt = L.join("\n");
+      const mN = txt.match(/N[º°o]\.?\s*:?\s*(\d{3}\.\d{3}\.\d{3}|\d{3,9})/i);
+      let valor = null; const iV = L.findIndex(l => /VALOR TOTAL DA NOTA/i.test(l));
+      if (iV >= 0){ const nums = (L.slice(iV, iV + 3).join(" ").match(/\d{1,3}(?:\.\d{3})*,\d{2}/g) || []); if (nums.length) valor = valorBR(nums[nums.length - 1]); }
+      const nf = mN ? String(+mN[1].replace(/\D/g, "")) : "";
+      LIG.arquivo = file;
+      box.innerHTML = `<div class="lido">Número encontrado no PDF: <input id="ligPdfNum" value="${esc(nf)}" inputmode="numeric" style="width:130px">${valor ? ` · valor da nota <b>R$ ${fmt(valor)}</b>` : ""}<br><small>Confira o número antes de ligar. O PDF fica guardado junto da ligação.</small></div><button type="button" class="primary" id="ligArqOk">Ligar e guardar o PDF</button>`;
+      $("ligArqOk").onclick = () => { const n = $("ligPdfNum").value.replace(/\D/g, ""); if (!n){ alert("Informe o número da nota."); return; } ligarCom(n, valor, "pdf"); };
+    } else throw new Error("escolha um arquivo .xml ou .pdf.");
+  } catch(e){ box.innerHTML = `<p class="explica" style="color:var(--bad)">Não foi possível ler: ${esc(e.message || e)}</p>`; }
+}
+async function ligarCom(nfOutro, valorOutro, origem){
+  if (!LIG) return;
+  const receber = LIG.lado === "Receber" ? LIG.titulo : String(nfOutro), pagar = LIG.lado === "Receber" ? String(nfOutro) : LIG.titulo;
+  if (VINC.some(v => v.status === "aprovado" && v.filial === LIG.filial && String(v.receber) === receber && String(v.pagar) === pagar)){ $("ligMsg").textContent = "Essas notas já estão ligadas."; return; }
+  if (!confirm(`Ligar a NF ${receber} (a receber) com a NF ${pagar} (a pagar), filial ${FIL_NOME[LIG.filial] || LIG.filial}?`)) return;
+  const tr = titulo(LIG.filial, receber, "Receber"), tp = titulo(LIG.filial, pagar, "Pagar");
+  const row = { filial: LIG.filial, receber, pagar, parceiro: LIG.parceiro || null, valor_receber: tr ? tr[4] : (LIG.lado === "Receber" ? LIG.valor : valorOutro) || null, valor_pagar: tp ? tp[4] : (LIG.lado === "Pagar" ? LIG.valor : valorOutro) || null,
+    status: "aprovado", origem, obs: $("ligObs").value.trim() || null, criado_por: USER.id, criado_email: PERFIL.email };
+  try {
+    $("ligMsg").textContent = "Salvando…";
+    if (origem === "pdf" && LIG.arquivo){
+      const limpo = LIG.arquivo.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80);
+      const path = `${LIG.filial}/notas/${Date.now()}-${limpo}`;
+      const up = await sb.storage.from("laudos").upload(path, LIG.arquivo, { contentType: "application/pdf" });
+      if (up.error) throw up.error;
+      row.arquivo_path = path; row.arquivo_nome = LIG.arquivo.name;
+    }
+    if (origem === "xml" && LIG.xml && !NOTES.has(LIG.xml.chave)){
+      const p = LIG.xml; const fil = isBeux(p.emitCNPJ) ? filialOf(p.emitCNPJ) : (filialOf(p.destDoc) || LIG.filial);
+      await sb.from("notas").upsert({ chave: p.chave, filial: fil, dados: p, enviado_por: USER.id }, { onConflict: "chave", ignoreDuplicates: true });
+    }
+    const { error } = await sb.from("vinculos").insert(row);
+    if (error) throw error;
+  } catch(e){ $("ligMsg").textContent = "Não foi possível ligar: " + (e.message || e); return; }
+  $("dlgLigar").close();
+  await carregar();
+  aviso(`Ligado: NF ${receber} (a receber) × NF ${pagar} (a pagar). O alerta de baixa aparece em Notas e baixas → Para baixar.`);
+}
+async function baixarArquivoVinc(id){
+  const v = VINC.find(x => x.id === +id); if (!v || !v.arquivo_path) return;
+  const { data, error } = await sb.storage.from("laudos").createSignedUrl(v.arquivo_path, 120, { download: v.arquivo_nome || true });
+  if (error){ alert("Não foi possível baixar: " + error.message); return; }
+  const a = document.createElement("a"); a.href = data.signedUrl; a.target = "_blank"; a.rel = "noopener"; document.body.appendChild(a); a.click(); a.remove();
+}
+$("secContas").addEventListener("click", e => {
+  const l = e.target.closest("[data-ligar]"); if (l){ const [f, lado, nf] = l.dataset.ligar.split("|"); abrirLigar(f, lado, nf); return; }
+  const v = e.target.closest("[data-envio]"); if (v){ const [f, nf, s] = v.dataset.envio.split("|"); marcarEnvio(f, nf, s === "1"); return; }
+  const p = e.target.closest("[data-pdfv]"); if (p){ baixarArquivoVinc(p.dataset.pdfv); }
+});
+$("ligSug").addEventListener("click", e => { const b = e.target.closest("[data-nf]"); if (b) ligarCom(b.dataset.nf, +b.dataset.v || null, "relatorio"); });
+$("ligNumOk").addEventListener("click", () => { const n = $("ligNum").value.replace(/\D/g, ""); if (!n){ $("ligMsg").textContent = "Digite o número da nota."; return; } ligarCom(n, null, "numero"); });
+$("ligArq").addEventListener("change", e => { if (e.target.files[0]) lerArquivoLigar(e.target.files[0]); });
+$("ligFechar").addEventListener("click", () => $("dlgLigar").close());
 
 $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b){ tab = b.dataset.tab; render(); } });
 $("view").addEventListener("click", e => {
