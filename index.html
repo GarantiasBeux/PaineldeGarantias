@@ -1776,6 +1776,7 @@ function renderContas(){
   el.innerHTML = `<header class="top"><div><h1>Contas a pagar e a receber</h1><p class="kicker">Títulos de garantia por filial</p>
       <p class="sub">${admin ? "Importe os relatórios do Movere em PDF: Títulos a Receber (relatório 310) e Títulos a Pagar (relatório 100), de uma ou de todas as filiais. Cada relatório novo substitui o anterior da mesma filial." : "Posição dos títulos de garantia conforme o último relatório do Movere importado por Cuiabá."}</p></div>
     <div class="acts">${ROLE !== "filial" ? `<select id="ctFil" aria-label="Filial"><option value="">Todas as filiais</option>${["CBA", "CG", "JIP", "SNP"].map(f => `<option value="${f}" ${f === ctFil ? "selected" : ""}>${FIL_NOME[f]}</option>`).join("")}</select>` : ""}
+    ${TITF.length || GAR.length ? `<button type="button" id="ctExport">⬇ Relatório Excel: notas dos clientes</button>` : ""}
     ${admin ? `<label class="primary pill btnfile">Importar relatórios (PDF)<input type="file" id="ctFile" accept="application/pdf,.pdf" multiple hidden></label>` : ""}</div></header>
   <p class="status" id="ctStatus" role="status"></p>
   ${semDados ? `<div class="empty">Ainda não há títulos importados.${admin ? " Clique em “Importar relatórios (PDF)” e escolha os PDFs dos relatórios 310 e 100 do Movere." : ""}</div>` : `
@@ -1824,6 +1825,7 @@ function renderContas(){
   const s2 = $("ctBusca"); if (s2) s2.oninput = e => { ctBusca = e.target.value; const pos = e.target.selectionStart; renderContas(); const y = $("ctBusca"); y.focus(); y.setSelectionRange(pos, pos); };
   const s3 = $("ctLado"); if (s3) s3.onchange = e => { ctLado = e.target.value; renderContas(); };
   const s4 = $("ctFaixa"); if (s4) s4.onchange = e => { ctFaixa = e.target.value; renderContas(); };
+  const ex = $("ctExport"); if (ex) ex.onclick = () => { try { exportarNotasClientes(); } catch(err){ ctStatus("Erro ao gerar o Excel: " + err.message, "err"); } };
   const fi = $("ctFile"); if (fi) fi.onchange = e => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importarRelatorios(fs); };
 }
 function ctStatus(t, cls){ const s = $("ctStatus"); if (s){ s.textContent = t; s.className = "status" + (cls ? " " + cls : ""); } }
@@ -2061,6 +2063,89 @@ $("ligSug").addEventListener("click", e => { const b = e.target.closest("[data-n
 $("ligNumOk").addEventListener("click", () => { const n = $("ligNum").value.replace(/\D/g, ""); if (!n){ $("ligMsg").textContent = "Digite o número da nota."; return; } ligarCom(n, null, "numero"); });
 $("ligArq").addEventListener("change", e => { if (e.target.files[0]) lerArquivoLigar(e.target.files[0]); });
 $("ligFechar").addEventListener("click", () => $("dlgLigar").close());
+
+/* ---------- relatório em Excel: notas de garantia enviadas pelos clientes, uma aba por filial ---------- */
+function notasClientes(F){
+  const notesA = [...NOTES.values()].map(n => ({ ...n })); const alertas = analyze(notesA);
+  const bols = boletos90(F, notesA, alertas);
+  const mapa = new Map();
+  const pega = (fil, nf) => { const k = fil + "|" + nf; if (!mapa.has(k)) mapa.set(k, { filial: fil, nf: String(nf), origens: new Set(), produtos: [] }); return mapa.get(k); };
+  for (const t of TITF){
+    if (t.lado !== "Pagar" || t.portador === "E - Fábrica" || t.portador === "Crédito cliente" || (F && t.filial !== F)) continue;
+    const x = pega(t.filial, t.titulo); x.origens.add("Relatório a pagar");
+    Object.assign(x, { data: x.data || t.emissao, cliente: x.cliente || t.parceiro, cod: x.cod || t.cod_parceiro, cnpj: x.cnpj || t.cnpj, saldo: +t.saldo, venc: t.vencimento, valor: x.valor || +t.total || +t.saldo });
+  }
+  for (const g of GAR){
+    if ((F && g.filial !== F) || !g.nf_cliente || /^S\/?N$/i.test(String(g.nf_cliente).trim())) continue;
+    const nf = digits(g.nf_cliente); if (!nf) continue;
+    const x = pega(g.filial, nf); x.origens.add("Garantia cadastrada");
+    Object.assign(x, { data: x.data || g.data_nf, cliente: x.cliente || g.cliente, cod: x.cod || g.cliente_cod, cnpj: x.cnpj || g.cnpj, garantia: g.id, status: g.status, parecer: g.parecer_final, boletoGar: g.nf_60dias_numero || null });
+    if (!x.produtos.length) x.produtos = itensDe(g).map(i => `${+i.quantidade || 1} × ${i.produto}`);
+  }
+  for (const n of notesA){
+    if (isBeux(n.emitCNPJ) || n._kind !== "garantiaCliente" || (F && n._fil !== F)) continue;
+    const x = pega(n._fil, n.nNF); x.origens.add("XML importado");
+    Object.assign(x, { data: x.data || n.dh, cliente: x.cliente || n.emitNome, cnpj: x.cnpj || n.emitCNPJ, valor: x.valor || n.vNF });
+    if (!x.produtos.length) x.produtos = n.itens.map(i => `${+i.q || 1} × ${i.d}`);
+  }
+  for (const x of mapa.values()){
+    const v = VINC.find(v => v.status === "aprovado" && v.filial === x.filial && String(v.pagar) === x.nf);
+    const a = alertas.find(a => a.id.startsWith("G:") && a.fil === x.filial && a.mail && String(a.mail.pagar) === x.nf);
+    const b = bols.find(b => b.filial === x.filial && b.cliente && String(b.cliente.nf) === x.nf);
+    x.boleto = v ? String(v.receber) : a ? String(a.mail.receber[0]) : x.boletoGar ? String(x.boletoGar) : b ? b.numero : null;
+    x.comoLigado = v ? "Ligação aprovada" : a ? "Referência na nota" : x.boletoGar ? "Garantia cadastrada" : b ? "Mesmo cliente no pagar (provável)" : "";
+    const tb = x.boleto ? titulo(x.filial, x.boleto, "Receber") : null; x.valorBoleto = tb ? tb[4] : null;
+    x.situacao = !TITF.some(t => t.filial === x.filial && t.lado === "Pagar") ? "Sem relatório a pagar desta filial"
+      : x.saldo != null ? (x.boleto ? "Em aberto · compensar com o boleto" : "Em aberto · sem boleto ligado") : "Não está no relatório a pagar (baixada?)";
+  }
+  return { notas: [...mapa.values()], boletos: bols };
+}
+function exportarNotasClientes(){
+  if (!window.XLSX){ ctStatus("Não foi possível gerar o Excel neste navegador.", "err"); return; }
+  const F = ROLE === "filial" ? PERFIL.filial : ctFil;
+  const { notas, boletos } = notasClientes(F);
+  const filiais = ["CBA", "CG", "JIP", "SNP"].filter(f => !F || f === F);
+  const hoje = new Date();
+  const D = s => s ? new Date(s + "T12:00:00") : "";
+  const wb = XLSX.utils.book_new();
+  // Resumo
+  const res = [["Relatório – notas de garantia enviadas pelos clientes"], [`Gerado em ${hoje.toLocaleString("pt-BR")} por ${PERFIL.email}`], [], ["Filial", "Notas dos clientes", "Valor das notas (R$)", "Ligadas a boleto 90 dias", "Sem boleto ligado", "Boletos 90 dias sem nota do cliente", "Valor desses boletos (R$)"]];
+  for (const f of filiais){
+    const ns = notas.filter(n => n.filial === f), bs = boletos.filter(b => b.filial === f && !b.cliente);
+    res.push([FIL_NOME[f], ns.length, ns.reduce((s, n) => s + (n.valor || 0), 0), ns.filter(n => n.boleto).length, ns.filter(n => !n.boleto).length, bs.length, bs.reduce((s, b) => s + (b.saldo || 0), 0)]);
+  }
+  const tl = res.slice(4); res.push(["Total", ...[1, 2, 3, 4, 5, 6].map(i => tl.reduce((s, r) => s + (+r[i] || 0), 0))]);
+  const wsR = XLSX.utils.aoa_to_sheet(res);
+  wsR["!cols"] = [22, 18, 20, 22, 18, 30, 24].map(w => ({ wch: w }));
+  for (let r = 4; r < res.length; r++) for (const c of [2, 6]){ const ref = XLSX.utils.encode_cell({ r, c }); if (wsR[ref]) wsR[ref].z = "#,##0.00"; }
+  XLSX.utils.book_append_sheet(wb, wsR, "Resumo");
+  // Uma aba por filial
+  const cab = ["NF do cliente", "Data da NF", "Cliente", "Cód. cliente", "CNPJ", "Valor da nota (R$)", "Saldo a pagar (R$)", "Vencimento", "Atraso (dias)", "Peças", "Garantia nº", "Status da garantia", "Boleto 90 dias ligado", "Valor do boleto (R$)", "Como foi ligado", "Situação", "Origem"];
+  for (const f of filiais){
+    const ns = notas.filter(n => n.filial === f).sort((a, b) => String(a.data || "").localeCompare(String(b.data || "")));
+    const rows = [[`Notas de garantia enviadas pelos clientes – ${FIL_NOME[f]}`], [], cab];
+    for (const n of ns){
+      const atraso = n.venc ? diasEntre(n.venc, hojeISO()) : "";
+      rows.push([n.nf, D(n.data), n.cliente || "", n.cod || "", n.cnpj || "", n.valor ?? "", n.saldo ?? "", D(n.venc), atraso === "" ? "" : Math.max(0, atraso), n.produtos.join(" | "), n.garantia ? "#" + String(n.garantia).padStart(3, "0") : "", n.status || "", n.boleto || "", n.valorBoleto ?? "", n.comoLigado, n.situacao, [...n.origens].join(", ")]);
+    }
+    if (!ns.length) rows.push(["Nenhuma nota de cliente encontrada para esta filial."]);
+    const bs = boletos.filter(b => b.filial === f && !b.cliente);
+    rows.push([], [`Boletos de 90 dias aguardando a nota do cliente – ${FIL_NOME[f]}`], ["Boleto", "Emissão", "Cliente", "", "", "Valor (R$)", "", "Vencimento", "Dias para vencer", "Marcação"]);
+    for (const b of bs) rows.push([b.numero, D(b.emissao), b.parceiro || "", "", "", b.saldo ?? "", "", D(b.venc), b.faltam ?? "", b.envio ? (b.envio.enviou ? "Marcado: enviou" : `Confirmado: não enviou (${b.envio.por_email || ""})`) : ""]);
+    if (!bs.length) rows.push(["Nenhum boleto aguardando."]);
+    const ws = XLSX.utils.aoa_to_sheet(rows, { cellDates: true });
+    ws["!cols"] = [14, 12, 36, 12, 20, 16, 16, 12, 12, 50, 12, 16, 18, 18, 26, 36, 30].map(w => ({ wch: w }));
+    const range = XLSX.utils.decode_range(ws["!ref"]);
+    for (let r = 0; r <= range.e.r; r++) for (let c = 0; c <= range.e.c; c++){
+      const cell = ws[XLSX.utils.encode_cell({ r, c })]; if (!cell) continue;
+      if (cell.t === "n" && [5, 6, 13].includes(c)) cell.z = "#,##0.00";
+      if (cell.t === "d") cell.z = "dd/mm/yyyy";
+    }
+    XLSX.utils.book_append_sheet(wb, ws, (FIL_NOME[f] || f).slice(0, 31));
+  }
+  XLSX.writeFile(wb, `notas-clientes-garantia-${hojeISO()}.xlsx`, { cellDates: true });
+  ctStatus(`Relatório gerado: ${notas.length} notas de clientes em ${filiais.length} filia${filiais.length > 1 ? "is" : "l"}.`, "ok");
+}
 
 $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b){ tab = b.dataset.tab; render(); } });
 $("view").addEventListener("click", e => {
